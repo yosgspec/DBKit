@@ -1,0 +1,12 @@
+[project]
+name = "dbkit-samples"
+version = "0.1.0"
+description = "Samples for Turso, SQLite, DuckDB, and MotherDuck"
+
+dependencies = [
+	"duckdb",
+	"libsql"
+]
+
+[tool.setuptools]
+py-modules = []
