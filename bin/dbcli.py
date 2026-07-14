@@ -102,7 +102,7 @@ def get_connection(db_type, db_target, is_cloud=False, create_if_missing=False):
             
         return pyturso.connect(db_target, auth_token=token), db_target
 
-    # 4. libSQL エリア
+    # 4. libSQL (Turso) エリア
     elif db_type == "libsql":
         if libsql is None:
             print("Error: 'libsql' client is not installed. Run 'pip install libsql-experimental'", file=sys.stderr)
@@ -127,7 +127,6 @@ def get_connection(db_type, db_target, is_cloud=False, create_if_missing=False):
                 "Content-Type": "application/json"
             }
             
-            # 組織・ユーザー名を取得
             try:
                 org_res = requests.get("https://api.turso.tech/v1/organizations", headers=headers)
                 if org_res.status_code == 200:
@@ -147,7 +146,6 @@ def get_connection(db_type, db_target, is_cloud=False, create_if_missing=False):
                 except Exception:
                     pass
 
-            # --create フラグ処理
             if create_if_missing:
                 print(f"[Cloud Setup] Checking/Creating Turso database '{db_name}'...")
                 cli_success = False
@@ -182,10 +180,8 @@ def get_connection(db_type, db_target, is_cloud=False, create_if_missing=False):
                 print("[Cloud Setup] Ensuring Turso database routing synchronization (3s)...")
                 time.sleep(3)
             
-            # トークンの生成
             db_auth_token = None
             
-            # アプローチ1: Platform API 経由 (URLパスを /auth/tokens に修正)
             if org_name:
                 try:
                     token_url = f"https://api.turso.tech/v1/organizations/{org_name}/databases/{db_name}/auth/tokens"
@@ -201,7 +197,6 @@ def get_connection(db_type, db_target, is_cloud=False, create_if_missing=False):
                 except Exception:
                     pass
 
-            # アプローチ2: Windows環境に適合させた CLI トークン生成フォールバック
             if not db_auth_token:
                 try:
                     token_result = subprocess.run(
@@ -212,7 +207,6 @@ def get_connection(db_type, db_target, is_cloud=False, create_if_missing=False):
                         env=os.environ
                     )
                     if token_result.returncode == 0 and token_result.stdout.strip():
-                        # Windows環境特有の不要行（Welcomeメッセージや警告）を排除し、純粋なJWTパターンのみを抽出
                         raw_output = token_result.stdout.strip()
                         jwt_match = re.search(r'(eyJ[a-zA-Z0-9_\-]+\.[a-zA-Z0-9_\-]+\.[a-zA-Z0-9_\-]+)', raw_output)
                         if jwt_match:
@@ -226,7 +220,6 @@ def get_connection(db_type, db_target, is_cloud=False, create_if_missing=False):
                 print("Please run 'turso auth login' in your terminal or ensure your TURSO_API_TOKEN is valid.", file=sys.stderr)
                 sys.exit(1)
 
-            # URLの組み立て
             cloud_target = db_target
             if not cloud_target.startswith(("libsql://", "https://", "http://")):
                 if "." not in cloud_target:
@@ -256,7 +249,8 @@ def get_connection(db_type, db_target, is_cloud=False, create_if_missing=False):
             else:
                 _, ext = os.path.splitext(db_target)
                 if not ext:
-                    db_target = db_target + ".turso"
+                    # 【改善】拡張子を .turso から .db へ変更
+                    db_target = db_target + ".db"
                 return libsql.connect(db_target), db_target
     else:
         print(f"Error: Unsupported database type '{db_type}'", file=sys.stderr)
@@ -510,7 +504,9 @@ def main():
     )
     parser.add_argument(
         "database",
-        help="Path, URL, or identifier to database. Pass ':memory:' for transient local DB.",
+        nargs="?",
+        default=":memory:",
+        help="Path, URL, or identifier to database. Defaults to ':memory:' for transient local DB.",
     )
     parser.add_argument(
         "script_or_command",
@@ -539,6 +535,12 @@ def main():
 
     args = parser.parse_args()
 
+    if args.database != ":memory:" and not args.cloud:
+        if args.database.endswith(".sql") or os.path.exists(args.database):
+            if args.script_or_command is None:
+                args.script_or_command = args.database
+                args.database = ":memory:"
+
     target_file = args.file
     target_command = args.command
 
@@ -550,6 +552,10 @@ def main():
 
     if target_file and not os.path.exists(target_file):
         print(f"Error: SQL file not found: {target_file}", file=sys.stderr)
+        sys.exit(1)
+
+    if args.cloud and args.database == ":memory:":
+        print("Error: --cloud mode requires a valid remote database identifier/name, not ':memory:'.", file=sys.stderr)
         sys.exit(1)
 
     conn, resolved_name = get_connection(

@@ -1,0 +1,151 @@
+# ==========================================
+# 共通・OS固有の生成物
+# ==========================================
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.DocumentRevisions-V100
+.fseventsd
+.Spotlight-V100
+.Trashes
+.VolumeIcon.icns
+
+# Linux
+*~
+.fuse_hidden*
+.directory
+.Trash-*
+.nfs*
+
+# ==========================================
+# 開発ツールのキャッシュ・設定 (エディタ等)
+# ==========================================
+# VS Code
+.vscode/*
+!.vscode/extensions.json
+!.vscode/tasks.json
+!.vscode/launch.json
+.history/
+
+# JetBrains (IntelliJ, WebStorm, PyCharm等)
+.idea/
+*.iws
+*.iml
+*.ipr
+
+# 仮想化 / コンテナ
+.vagrant/
+.docker-sync.log
+
+# DB
+*.db
+*.duckdb
+
+# ==========================================
+# プログラミング言語・ランタイム別の生成物
+# ==========================================
+# Node.js / JavaScript / TypeScript
+node_modules/
+/dist/
+/build/
+/out/
+.npm/
+.eslintcache
+.stylelintcache
+.prettier-cache
+.tsbuildinfo
+package-lock.json.log
+yarn-error.log
+pnpm-debug.log
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+.venv/
+ENV/
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+.pytest_cache/
+.tox/
+.coverage
+.cache/
+
+# Java / Gradle / Maven
+*.class
+*.log
+*.ctxt
+.mtj.tmp/
+*.jar
+*.war
+*.nar
+*.ear
+*.zip
+*.tar.gz
+*.rar
+hs_err_pid*
+reply.log
+
+.gradle/
+/build/
+!src/**/build/
+target/
+pom.xml.tag
+pom.xml.releaseBackup
+pom.xml.nextVersions
+release.properties
+
+# C / C++
+*.o
+*.obj
+*.so
+*.a
+*.lib
+*.la
+*.lai
+*.dylib
+*.dll
+*.exe
+*.out
+*.app
+build/
+CMakeFolders/
+CMakeCache.txt
+CMakeFiles/
+
+# ==========================================
+# 環境変数・秘密情報（絶対にコミットしない）
+# ==========================================
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+*.pem
+*.key
+*.cert
