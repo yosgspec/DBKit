@@ -11,6 +11,11 @@ import sys
 import time
 import importlib.util
 
+# 遅延インポート用フラグとキャッシュ
+duckdb = None
+pyturso = None
+libsql = None
+
 def _macro_decorator(func):
     """CLI内部で管理されるマクロ識別用デコレータ"""
     func.is_macro = True
@@ -35,14 +40,27 @@ def get_connection(db_type, db_target, is_cloud=False, create_if_missing=False):
     create_if_missing=True の場合のみ、ターゲットが存在しないときに新規作成を試みる。
     """
     global duckdb, pyturso, libsql
-    try: import duckdb
-    except ImportError: duckdb = None
-    try: import pyturso
-    except ImportError: pyturso = None
-    try: import libsql_experimental as libsql
-    except ImportError:
-        try: import libsql
-        except ImportError: libsql = None
+    
+    # 必要になるまでインポートを遅延（グローバル汚染の低減）
+    if db_type == "duckdb" and duckdb is None:
+        try: import duckdb
+        except ImportError:
+            print("Error: 'duckdb' is not installed. Run 'pip install duckdb'", file=sys.stderr)
+            sys.exit(1)
+            
+    if db_type == "pyturso" and pyturso is None:
+        try: import pyturso
+        except ImportError:
+            print("Error: 'pyturso' is not installed. Run 'pip install pyturso'", file=sys.stderr)
+            sys.exit(1)
+            
+    if db_type == "libsql" and libsql is None:
+        try: import libsql_experimental as libsql
+        except ImportError:
+            try: import libsql
+            except ImportError:
+                print("Error: 'libsql' client is not installed. Run 'pip install libsql-experimental'", file=sys.stderr)
+                sys.exit(1)
 
     # 1. SQLite エリア
     if db_type == "sqlite":
@@ -57,10 +75,6 @@ def get_connection(db_type, db_target, is_cloud=False, create_if_missing=False):
 
     # 2. DuckDB エリア
     elif db_type == "duckdb":
-        if duckdb is None:
-            print("Error: 'duckdb' is not installed. Run 'pip install duckdb'", file=sys.stderr)
-            sys.exit(1)
-            
         if is_cloud:
             token = os.environ.get("MOTHERDUCK_TOKEN") or os.environ.get("DUCKDB_TOKEN", "")
             if not token:
@@ -91,10 +105,6 @@ def get_connection(db_type, db_target, is_cloud=False, create_if_missing=False):
 
     # 3. pyTurso エリア
     elif db_type == "pyturso":
-        if pyturso is None:
-            print("Error: 'pyturso' is not installed. Run 'pip install pyturso'", file=sys.stderr)
-            sys.exit(1)
-            
         token = os.environ.get("TURSO_API_TOKEN") or os.environ.get("TURSO_AUTH_TOKEN", "")
         if is_cloud and not token:
             print("Error: --cloud requested, but TURSO_API_TOKEN (or TURSO_AUTH_TOKEN) environment variable is missing.", file=sys.stderr)
@@ -104,10 +114,6 @@ def get_connection(db_type, db_target, is_cloud=False, create_if_missing=False):
 
     # 4. libSQL (Turso) エリア
     elif db_type == "libsql":
-        if libsql is None:
-            print("Error: 'libsql' client is not installed. Run 'pip install libsql-experimental'", file=sys.stderr)
-            sys.exit(1)
-            
         if is_cloud:
             master_token = os.environ.get("TURSO_API_TOKEN") or os.environ.get("TURSO_AUTH_TOKEN", "")
             if not master_token:
@@ -127,23 +133,24 @@ def get_connection(db_type, db_target, is_cloud=False, create_if_missing=False):
                 "Content-Type": "application/json"
             }
             
+            # API通信には必ずタイムアウト(timeout=10)を設定してハングを防止
             try:
-                org_res = requests.get("https://api.turso.tech/v1/organizations", headers=headers)
+                org_res = requests.get("https://api.turso.tech/v1/organizations", headers=headers, timeout=10)
                 if org_res.status_code == 200:
                     orgs = org_res.json()
                     if isinstance(orgs, list) and orgs:
                         org_name = orgs[0].get("slug") or orgs[0].get("name")
                     elif isinstance(orgs, dict):
                         org_name = orgs.get("slug") or orgs.get("name")
-            except Exception:
-                pass
+            except requests.RequestException as e:
+                print(f"[Warning] Failed to fetch organization info: {e}", file=sys.stderr)
 
             if not org_name or org_name == "personal":
                 try:
-                    me_res = requests.get("https://api.turso.tech/v1/me", headers=headers)
+                    me_res = requests.get("https://api.turso.tech/v1/me", headers=headers, timeout=10)
                     if me_res.status_code == 200:
                         org_name = me_res.json().get("username")
-                except Exception:
+                except requests.RequestException:
                     pass
 
             if create_if_missing:
@@ -154,28 +161,31 @@ def get_connection(db_type, db_target, is_cloud=False, create_if_missing=False):
                     try:
                         create_url = f"https://api.turso.tech/v1/organizations/{org_name}/databases"
                         req_body = {"name": db_name, "group": "default"}
-                        res = requests.post(create_url, headers=headers, json=req_body)
+                        res = requests.post(create_url, headers=headers, json=req_body, timeout=10)
                         if res.status_code in [200, 201]:
                             print(f" -> Database '{db_name}' created successfully via Turso API.")
                             cli_success = True
                         elif res.status_code == 409 or "already exists" in res.text:
                             cli_success = True
-                    except Exception:
-                        pass
+                    except requests.RequestException as e:
+                        print(f"[Warning] API database creation failed: {e}", file=sys.stderr)
 
+                # shell=True を排除し、リスト形式で安全に外部コマンドを実行
                 if not cli_success:
                     try:
                         result = subprocess.run(
-                            f"turso db create {db_name}",
+                            ["turso", "db", "create", db_name],
                             capture_output=True,
                             text=True,
-                            shell=True,
-                            env=os.environ
+                            env=os.environ,
+                            check=False
                         )
                         if result.returncode == 0 or "already exists" in result.stderr or "already exists" in result.stdout:
                             cli_success = True
-                    except Exception:
-                        pass
+                    except FileNotFoundError:
+                        print("[Warning] 'turso' CLI executable not found in PATH.", file=sys.stderr)
+                    except Exception as e:
+                        print(f"[Warning] CLI database creation failed: {e}", file=sys.stderr)
                 
                 print("[Cloud Setup] Ensuring Turso database routing synchronization (3s)...")
                 time.sleep(3)
@@ -188,32 +198,35 @@ def get_connection(db_type, db_target, is_cloud=False, create_if_missing=False):
                     token_res = requests.post(
                         token_url, 
                         headers=headers, 
-                        json={"expiration": "1d", "authorization": "full"}
+                        json={"expiration": "1d", "authorization": "full"},
+                        timeout=10
                     )
                     if token_res.status_code == 200:
                         jwt_data = token_res.json()
                         if "jwt" in jwt_data:
                             db_auth_token = jwt_data["jwt"]
-                except Exception:
+                except requests.RequestException:
                     pass
 
+            # shell=True の排除
             if not db_auth_token:
                 try:
                     token_result = subprocess.run(
-                        f"turso db tokens create {db_name}",
+                        ["turso", "db", "tokens", "create", db_name],
                         capture_output=True,
                         text=True,
-                        shell=True,
-                        env=os.environ
+                        env=os.environ,
+                        check=False
                     )
                     if token_result.returncode == 0 and token_result.stdout.strip():
                         raw_output = token_result.stdout.strip()
                         jwt_match = re.search(r'(eyJ[a-zA-Z0-9_\-]+\.[a-zA-Z0-9_\-]+\.[a-zA-Z0-9_\-]+)', raw_output)
                         if jwt_match:
                             db_auth_token = jwt_match.group(1)
-                            print("[Cloud Setup] Generated DB connection token via internal Turso CLI.")
-                except Exception:
-                    pass
+                            # 機密であるJWTトークンをそのままログ出力せず、マスキングか一報のみにする（セキュリティ改善）
+                            print("[Cloud Setup] Generated DB connection token successfully.")
+                except Exception as e:
+                    print(f"[Warning] Failed to generate token via CLI: {e}", file=sys.stderr)
 
             if not db_auth_token:
                 print("Error: Failed to generate a valid DB connection token via API or CLI.", file=sys.stderr)
@@ -227,12 +240,13 @@ def get_connection(db_type, db_target, is_cloud=False, create_if_missing=False):
                         cloud_target = f"libsql://{cloud_target}-{org_name}.turso.io"
                     else:
                         try:
+                            # shell=True の排除
                             whoami_res = subprocess.run(
-                                "turso auth whoami",
+                                ["turso", "auth", "whoami"],
                                 capture_output=True,
                                 text=True,
-                                shell=True,
-                                env=os.environ
+                                env=os.environ,
+                                check=False
                             )
                             username = whoami_res.stdout.strip()
                             cloud_target = f"libsql://{cloud_target}-{username}.turso.io" if username else f"libsql://{cloud_target}.turso.io"
@@ -249,7 +263,6 @@ def get_connection(db_type, db_target, is_cloud=False, create_if_missing=False):
             else:
                 _, ext = os.path.splitext(db_target)
                 if not ext:
-                    # 【改善】拡張子を .turso から .db へ変更
                     db_target = db_target + ".db"
                 return libsql.connect(db_target), db_target
     else:
@@ -265,6 +278,8 @@ def load_module_with_macro(module_name, py_file):
     
     try:
         spec = importlib.util.spec_from_file_location(module_name, py_file)
+        if spec is None or spec.loader is None:
+            return None
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module
@@ -301,6 +316,8 @@ def find_and_eval_macro(conn, cursor, macro_name, args_str):
         try:
             module_name = py_file.replace(os.sep, "_").rstrip(".py")
             module = load_module_with_macro(module_name, py_file)
+            if module is None:
+                continue
 
             macro_func = None
             for attr in dir(module):
@@ -314,7 +331,9 @@ def find_and_eval_macro(conn, cursor, macro_name, args_str):
                 result = macro_func(conn, cursor, *args)
                 return str(result) if result is not None else "NULL"
 
-        except Exception:
+        except Exception as e:
+            # 裸の pass を避け、どのマクロファイルでエラーが出ているかの最低限のトレースを確保
+            print(f"[Debug] Skipped macro evaluation file '{py_file}' due to error: {e}", file=sys.stderr)
             continue
 
     print(f"Macro Error: Function '{macro_name}' not found or not registered with @macro in any local Python files.", file=sys.stderr)
@@ -339,6 +358,8 @@ def preprocess_sql_macros(conn, cursor, sql_text):
                     try:
                         module_name = py_file.replace(os.sep, "_").rstrip(".py")
                         module = load_module_with_macro(module_name, py_file)
+                        if module is None:
+                            continue
                         for attr in dir(module):
                             if attr.lower() == macro_name.lower():
                                 func = getattr(module, attr)
@@ -398,7 +419,8 @@ def execute_single_sql(cursor, conn, sql_text):
     else:
         if hasattr(conn, "commit"):
             try: conn.commit()
-            except: pass
+            except sqlite3.Error as e:
+                print(f"[Warning] Autocommit failed: {e}", file=sys.stderr)
 
         try:
             res_fetch = cursor.fetchall()
@@ -534,6 +556,11 @@ def main():
     )
 
     args = parser.parse_args()
+
+    # --create フラグが --cloud なしで指定された場合の明示的なバリデーションの追加
+    if args.create and not args.cloud:
+        print("Error: The --create option requires --cloud mode to be active.", file=sys.stderr)
+        sys.exit(1)
 
     if args.database != ":memory:" and not args.cloud:
         if args.database.endswith(".sql") or os.path.exists(args.database):
